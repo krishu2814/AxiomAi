@@ -31,8 +31,10 @@ model ResearchSession {
   id             String   @id @default(uuid())
   threadId       String   @unique
   query          String
+  status         String   @default("RUNNING")
   groundingScore Float?
   finalReport    String?  @db.Text
+  auditLogs      Json?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 }
