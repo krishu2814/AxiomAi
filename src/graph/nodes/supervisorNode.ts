@@ -15,19 +15,23 @@ export type SupervisorPlan = z.infer<typeof SupervisorPlanSchema>;
 // Supervisor agent node that analyzes user inquiries and plans multi-worker research paths
 export async function supervisorNode(state: ResearchStateType): Promise<ResearchStateUpdate> {
   const query = state.query?.trim() || "Deep research topic";
-  logger.info({ msg: "Supervisor agent analyzing and decomposing research query", query });
+  const currentIteration = typeof state.iterationCount === "number" ? state.iterationCount : 0;
+  const nextIteration = currentIteration + 1;
+  logger.info({ msg: "Supervisor agent analyzing and decomposing research query", query, iteration: nextIteration });
 
   // Use LLM with structured output if valid API key is present
   if (env.OPENAI_API_KEY && env.OPENAI_API_KEY !== "mock-key" && !env.OPENAI_API_KEY.startsWith("mock-")) {
     try {
       const plannerModel = LLMService.getStructuredModel(SupervisorPlanSchema, { temperature: 0.1 });
-      const prompt = `You are the Lead Research Supervisor. Decompose this complex query into 3 focused, non-overlapping sub-questions for parallel evidence collection: "${query}". Determine which worker channels (web, document) should be dispatched.`;
+      const priorIssues = state.errors && state.errors.length > 0 ? `\nPrevious grounding gaps to resolve:\n${state.errors.join("\n")}` : "";
+      const prompt = `You are the Lead Research Supervisor. Decompose this complex query into 3 focused, non-overlapping sub-questions for parallel evidence collection: "${query}". Determine which worker channels (web, document) should be dispatched.${priorIssues}`;
 
       const plan = await plannerModel.invoke(prompt);
       if (plan && plan.subQuestions && plan.subQuestions.length > 0) {
         return {
           subQuestions: plan.subQuestions,
-          activeWorkers: plan.activeWorkers
+          activeWorkers: plan.activeWorkers,
+          iterationCount: nextIteration
         };
       }
     } catch (err: any) {
@@ -47,7 +51,8 @@ export async function supervisorNode(state: ResearchStateType): Promise<Research
 
   return {
     subQuestions: fallbackPlan.subQuestions,
-    activeWorkers: fallbackPlan.activeWorkers
+    activeWorkers: fallbackPlan.activeWorkers,
+    iterationCount: nextIteration
   };
 }
 

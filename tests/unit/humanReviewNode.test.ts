@@ -21,6 +21,7 @@ describe("Human Review Node", () => {
       humanApproved: false,
       humanFeedback: null,
       finalReport: "Comprehensive comparative report draft.",
+      iterationCount: 0,
       errors: [],
       ...partial
     };

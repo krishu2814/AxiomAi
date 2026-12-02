@@ -17,6 +17,7 @@ describe("Scoring Node", () => {
       humanApproved: false,
       humanFeedback: null,
       finalReport: "Draft text",
+      iterationCount: 0,
       errors: []
     };
   }

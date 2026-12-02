@@ -80,7 +80,8 @@ export const ResearchAnnotation = Annotation.Root({
     default: () => false
   }),
   humanFeedback: Annotation<string | null>({
-    reducer: (curr, update) => update ?? curr,
+    // Treat explicit null as a feedback reset while undefined retains current state
+    reducer: (curr, update) => (update !== undefined ? update : curr),
     default: () => null
   }),
 
@@ -88,6 +89,12 @@ export const ResearchAnnotation = Annotation.Root({
   finalReport: Annotation<string>({
     reducer: (curr, update) => update ?? curr,
     default: () => ""
+  }),
+
+  // Cycle counter capping automatic re-research and feedback revision loops
+  iterationCount: Annotation<number>({
+    reducer: (curr, update) => update ?? curr,
+    default: () => 0
   }),
 
   // Thread-safe accumulator collecting errors during execution without aborting graph
