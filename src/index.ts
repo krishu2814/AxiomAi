@@ -5,6 +5,7 @@ import { logger } from "./utils/logger";
 import { initRedis, isRedisHealthy, closeRedis } from "./config/redis";
 import { prisma, disconnectPrisma } from "./db/prisma";
 import { uploadRoutes } from "./routes/uploadRoutes";
+import { researchRoutes } from "./routes/researchRoutes";
 
 // Create root Express application instance
 export const app = express();
@@ -23,6 +24,9 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
 
 // Mount document upload and management routes
 app.use("/api/documents", uploadRoutes);
+
+// Mount research workflow orchestration and HITL review routes
+app.use("/api/research", researchRoutes);
 
 // Health check endpoint reporting overall system and dependent service availability
 app.get("/health", async (_req: Request, res: Response) => {
