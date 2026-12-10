@@ -2,7 +2,8 @@ import { Router, Request, Response } from "express";
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import { buildResearchGraph } from "../graph/researchGraph";
-import { SessionService } from "../services/sessionService";
+import { SessionService, ResearchSessionRecord } from "../services/sessionService";
+import { TelemetryService } from "../services/telemetryService";
 import { logger } from "../utils/logger";
 
 // Create router instance for research workflow orchestration endpoints
@@ -19,6 +20,45 @@ const SubmitFeedbackSchema = z.object({
   approved: z.boolean().optional(),
   feedback: z.string().trim().nullable().optional()
 });
+
+// Executes a research graph step or resume cycle while broadcasting live telemetry packets
+async function executeAndSyncGraph(
+  sessionId: string,
+  threadId: string,
+  input: Record<string, any> | null,
+  enableInterrupt: boolean
+): Promise<{ synced: ResearchSessionRecord; snapshot: any }> {
+  const graph = buildResearchGraph({ enableInterrupt });
+  const config = { configurable: { thread_id: threadId } };
+
+  const stream = await graph.stream(input, {
+    ...config,
+    streamMode: "updates"
+  });
+
+  // Forward every node state update to SSE subscribers as nodes complete
+  for await (const chunk of stream) {
+    if (chunk && typeof chunk === "object") {
+      for (const [nodeName, nodeUpdate] of Object.entries(chunk as Record<string, any>)) {
+        if (nodeName !== "__interrupt__" && nodeUpdate && typeof nodeUpdate === "object") {
+          TelemetryService.emitNodeUpdate(sessionId, nodeName, nodeUpdate);
+        }
+      }
+    }
+  }
+
+  const snapshot = await graph.getState(config);
+  const synced = await SessionService.syncGraphState(sessionId, threadId, snapshot.values, snapshot.next);
+
+  TelemetryService.emit(sessionId, "completed", {
+    status: synced.status,
+    groundingScore: synced.groundingScore,
+    nextNodes: snapshot.next,
+    humanApproved: Boolean(snapshot.values.humanApproved)
+  });
+
+  return { synced, snapshot };
+}
 
 // Lists historical research sessions ordered by most recent update
 researchRoutes.get("/sessions", async (req: Request, res: Response): Promise<void> => {
@@ -49,24 +89,43 @@ researchRoutes.post("/", async (req: Request, res: Response): Promise<void> => {
   }
 
   const { query, enableInterrupt } = parsed.data;
+  const runAsync = req.query.async === "true";
+  const shouldInterrupt = enableInterrupt ?? true;
   const sessionId = uuidv4();
   const threadId = `thread-${sessionId}`;
 
   try {
-    await SessionService.createSession({
+    const initialSession = await SessionService.createSession({
       id: sessionId,
       threadId,
       query,
       status: "RUNNING"
     });
 
-    const graph = buildResearchGraph({ enableInterrupt: enableInterrupt ?? true });
-    const config = { configurable: { thread_id: threadId } };
+    // Optional non-blocking mode allows immediate SSE subscription on /:sessionId/stream
+    if (runAsync) {
+      void executeAndSyncGraph(sessionId, threadId, { sessionId, query }, shouldInterrupt).catch(async (err: any) => {
+        logger.error({ msg: "Async research workflow execution failed", sessionId, error: err.message });
+        await SessionService.updateSession(sessionId, { status: "FAILED" });
+        TelemetryService.emit(sessionId, "error", { error: err.message || "Research execution failed" });
+      });
 
-    // Run workflow up to human review interrupt gate or full completion
-    await graph.invoke({ sessionId, query }, config);
-    const snapshot = await graph.getState(config);
-    const synced = await SessionService.syncGraphState(sessionId, threadId, snapshot.values, snapshot.next);
+      res.status(202).json({
+        sessionId: initialSession.id,
+        threadId: initialSession.threadId,
+        query: initialSession.query,
+        status: initialSession.status
+      });
+      return;
+    }
+
+    // Run workflow synchronously up to human review interrupt gate or full completion
+    const { synced, snapshot } = await executeAndSyncGraph(
+      sessionId,
+      threadId,
+      { sessionId, query },
+      shouldInterrupt
+    );
 
     res.status(201).json({
       sessionId: synced.id,
@@ -81,6 +140,7 @@ researchRoutes.post("/", async (req: Request, res: Response): Promise<void> => {
   } catch (err: any) {
     logger.error({ msg: "Research workflow execution failed", sessionId, error: err.message });
     await SessionService.updateSession(sessionId, { status: "FAILED" });
+    TelemetryService.emit(sessionId, "error", { error: err.message || "Research workflow execution failed" });
     res.status(500).json({ error: err.message || "Research workflow execution failed" });
   }
 });
@@ -171,13 +231,11 @@ researchRoutes.post("/:sessionId/feedback", async (req: Request, res: Response):
       humanFeedback: approved === true ? null : (feedback ?? null)
     });
 
-    await graph.invoke(null, config);
-    const updatedSnapshot = await graph.getState(config);
-    const synced = await SessionService.syncGraphState(
+    const { synced, snapshot: updatedSnapshot } = await executeAndSyncGraph(
       session.id,
       session.threadId,
-      updatedSnapshot.values,
-      updatedSnapshot.next
+      null,
+      true
     );
 
     res.status(200).json({
@@ -195,3 +253,4 @@ researchRoutes.post("/:sessionId/feedback", async (req: Request, res: Response):
     res.status(500).json({ error: err.message || "Failed to process feedback submission" });
   }
 });
+

@@ -6,6 +6,7 @@ import { initRedis, isRedisHealthy, closeRedis } from "./config/redis";
 import { prisma, disconnectPrisma } from "./db/prisma";
 import { uploadRoutes } from "./routes/uploadRoutes";
 import { researchRoutes } from "./routes/researchRoutes";
+import { streamRoutes } from "./routes/streamRoutes";
 
 // Create root Express application instance
 export const app = express();
@@ -27,6 +28,9 @@ app.use("/api/documents", uploadRoutes);
 
 // Mount research workflow orchestration and HITL review routes
 app.use("/api/research", researchRoutes);
+
+// Mount real-time SSE telemetry streaming routes under /api/research
+app.use("/api/research", streamRoutes);
 
 // Health check endpoint reporting overall system and dependent service availability
 app.get("/health", async (_req: Request, res: Response) => {
