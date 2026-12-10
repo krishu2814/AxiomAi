@@ -137,5 +137,21 @@ describe("Research Workflow Routes Integration", () => {
     expect(approveBody.status).toBe("COMPLETED");
     expect(approveBody.humanApproved).toBe(true);
     expect(approveBody.nextNodes).toEqual([]);
+
+    // 7. Export finalized report in HTML, BibTeX, and Audit formats
+    const htmlRes = await fetch(`${baseUrl}/api/research/${sessionId}/export?format=html`);
+    expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get("content-type")).toContain("text/html");
+    expect(htmlRes.headers.get("content-disposition")).toContain(`axiomai-${sessionId}.html`);
+    const htmlBody = await htmlRes.text();
+    expect(htmlBody).toContain('class="citation-card"');
+
+    const bibRes = await fetch(`${baseUrl}/api/research/${sessionId}/export?format=bibtex`);
+    expect(bibRes.status).toBe(200);
+    const bibBody = await bibRes.text();
+    expect(bibBody).toContain("axiomai_ref_1");
+
+    const badFormatRes = await fetch(`${baseUrl}/api/research/${sessionId}/export?format=pdf`);
+    expect(badFormatRes.status).toBe(400);
   });
 });

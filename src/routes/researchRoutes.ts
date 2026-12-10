@@ -4,6 +4,7 @@ import { z } from "zod";
 import { buildResearchGraph } from "../graph/researchGraph";
 import { SessionService, ResearchSessionRecord } from "../services/sessionService";
 import { TelemetryService } from "../services/telemetryService";
+import { ExportService, ExportFormat } from "../services/exportService";
 import { logger } from "../utils/logger";
 
 // Create router instance for research workflow orchestration endpoints
@@ -251,6 +252,67 @@ researchRoutes.post("/:sessionId/feedback", async (req: Request, res: Response):
   } catch (err: any) {
     logger.error({ msg: "Failed to resume session with human feedback", sessionId, error: err.message });
     res.status(500).json({ error: err.message || "Failed to process feedback submission" });
+  }
+});
+
+// Schema normalizing supported export format query values
+const ExportFormatSchema = z.enum(["markdown", "html", "bibtex", "audit"]).default("markdown");
+
+// Exports finalized or draft research reports in Markdown, HTML, BibTeX, or audit format
+researchRoutes.get("/:sessionId/export", async (req: Request, res: Response): Promise<void> => {
+  const { sessionId } = req.params;
+  const rawFormat = String(req.query.format || "markdown").toLowerCase();
+  const normalizedFormat = rawFormat === "md" ? "markdown" : rawFormat === "bib" ? "bibtex" : rawFormat;
+
+  const parsedFormat = ExportFormatSchema.safeParse(normalizedFormat);
+  if (!parsedFormat.success) {
+    res.status(400).json({
+      error: "Unsupported export format. Use one of: markdown, html, bibtex, audit."
+    });
+    return;
+  }
+
+  try {
+    const session = await SessionService.getSessionById(sessionId);
+    if (!session) {
+      res.status(404).json({ error: `Research session '${sessionId}' not found` });
+      return;
+    }
+
+    // Attempt to pull collected evidence cards from active graph checkpoint if still loaded
+    let evidence: any[] = [];
+    try {
+      const graph = buildResearchGraph({ enableInterrupt: true });
+      const snapshot = await graph.getState({ configurable: { thread_id: session.threadId } });
+      if (snapshot?.values?.collectedEvidence) {
+        evidence = snapshot.values.collectedEvidence;
+      }
+    } catch {
+      evidence = [];
+    }
+
+    const exported = ExportService.exportReport(
+      {
+        sessionId: session.id,
+        query: session.query,
+        finalReport: session.finalReport || `# ${session.query}\n\nNo report content generated yet.`,
+        groundingScore: session.groundingScore,
+        auditedClaims: Array.isArray(session.auditLogs) ? session.auditLogs : [],
+        evidence,
+        generatedAt: session.updatedAt
+      },
+      parsedFormat.data as ExportFormat
+    );
+
+    res.setHeader("Content-Type", exported.contentType);
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="axiomai-${session.id}.${exported.extension}"`
+    );
+    res.status(200).send(exported.content);
+  } catch (err: any) {
+    logger.error({ msg: "Failed to export research session", sessionId, error: err.message });
+    res.status(500).json({ error: err.message || "Failed to export research session" });
   }
 });
 
