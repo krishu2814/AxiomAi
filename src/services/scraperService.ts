@@ -38,11 +38,11 @@ export class ScraperService {
       return cached;
     }
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
     try {
       // Fetch target HTML with custom User-Agent and timeout abort signal
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-
       const response = await fetch(url, {
         signal: controller.signal,
         headers: {
@@ -50,8 +50,6 @@ export class ScraperService {
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
         }
       });
-
-      clearTimeout(timer);
 
       if (!response.ok) {
         throw new Error(`HTTP error ${response.status}: ${response.statusText}`);
@@ -67,6 +65,8 @@ export class ScraperService {
     } catch (err: any) {
       logger.error({ msg: "Web scraping failed for URL", url, error: err.message });
       throw new Error(`Failed to scrape URL ${url}: ${err.message}`);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
