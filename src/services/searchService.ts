@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { env } from "../config/env";
 import { CacheService } from "./cacheService";
+import { getCircuitBreaker } from "../utils/circuitBreaker";
 import { logger } from "../utils/logger";
 
 // Structured representation of an individual search result item
@@ -38,24 +39,37 @@ export class SearchService {
       return cached;
     }
 
-    // Call Tavily Search API if configured with an active API key
+    // Call Tavily Search API under circuit breaker protection if configured with an active key
     if (env.TAVILY_API_KEY && env.TAVILY_API_KEY.trim() !== "") {
-      try {
-        const response = await fetch("https://api.tavily.com/search", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            api_key: env.TAVILY_API_KEY,
-            query: trimmed,
-            max_results: maxResults,
-            search_depth: searchDepth,
-            include_answer: options.includeAnswer ?? false
-          })
-        });
+      const tavilyBreaker = getCircuitBreaker("tavily", {
+        failureThreshold: 3,
+        cooldownMs: 30000,
+        retryAttempts: 2,
+        baseDelayMs: 150
+      });
 
-        if (response.ok) {
+      const liveResults = await tavilyBreaker.execute<SearchResultItem[] | null>(
+        async () => {
+          const response = await fetch("https://api.tavily.com/search", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              api_key: env.TAVILY_API_KEY,
+              query: trimmed,
+              max_results: maxResults,
+              search_depth: searchDepth,
+              include_answer: options.includeAnswer ?? false
+            })
+          });
+
+          if (!response.ok) {
+            const httpErr: any = new Error(`Tavily HTTP error ${response.status}: ${response.statusText}`);
+            httpErr.status = response.status;
+            throw httpErr;
+          }
+
           const data: any = await response.json();
           const items: SearchResultItem[] = (data.results || []).map((r: any) => ({
             title: r.title || "Untitled Source",
@@ -67,12 +81,14 @@ export class SearchService {
           // Cache search results for 24 hours
           await CacheService.set(cacheKey, items, 86400);
           return items;
-        } else {
-          logger.warn({ msg: "Tavily API responded with error, falling back", status: response.status });
-        }
-      } catch (err: any) {
-        logger.warn({ msg: "Tavily search request failed, using deterministic fallback", error: err.message });
+        },
+        () => null
+      );
+
+      if (liveResults) {
+        return liveResults;
       }
+      logger.warn({ msg: "Tavily search unavailable or degraded, using deterministic fallback", query: trimmed });
     }
 
     // Generate deterministic mock search results for offline, test, or unconfigured environments

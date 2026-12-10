@@ -4,6 +4,7 @@ import { env } from "../config/env";
 import { logger } from "../utils/logger";
 import { CacheService } from "./cacheService";
 import { VectorMath } from "../utils/vectorMath";
+import { getCircuitBreaker } from "../utils/circuitBreaker";
 
 // Service responsible for generating dense vector embeddings for texts and documents
 export class EmbeddingService {
@@ -48,21 +49,31 @@ export class EmbeddingService {
       return cached;
     }
 
-    // Attempt OpenAI embedding API call if client is configured
+    // Attempt OpenAI embedding API call under circuit breaker protection if client is configured
     const client = this.getClient();
     if (client) {
-      try {
-        const result = await client.embedQuery(trimmed);
-        if (result && result.length === this.DIMENSIONS) {
-          const normalized = VectorMath.normalize(result);
-          await CacheService.set(cacheKey, normalized, 86400 * 7);
-          return normalized;
-        }
-      } catch (err: any) {
-        logger.warn({
-          msg: "OpenAI embedding generation failed, using deterministic fallback",
-          error: err.message
-        });
+      const embedBreaker = getCircuitBreaker("openai_embeddings", {
+        failureThreshold: 3,
+        cooldownMs: 30000,
+        retryAttempts: 2,
+        baseDelayMs: 150
+      });
+
+      const liveVector = await embedBreaker.execute<number[] | null>(
+        async () => {
+          const result = await client.embedQuery(trimmed);
+          if (result && result.length === this.DIMENSIONS) {
+            const normalized = VectorMath.normalize(result);
+            await CacheService.set(cacheKey, normalized, 86400 * 7);
+            return normalized;
+          }
+          return null;
+        },
+        () => null
+      );
+
+      if (liveVector) {
+        return liveVector;
       }
     }
 

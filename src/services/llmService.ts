@@ -3,6 +3,7 @@ import { ChatGroq } from "@langchain/groq";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { z } from "zod";
 import { env } from "../config/env";
+import { getCircuitBreaker } from "../utils/circuitBreaker";
 import { logger } from "../utils/logger";
 
 // Configuration options for LLM model instantiation
@@ -56,6 +57,29 @@ export class LLMService {
   public static getStructuredModel<T extends z.ZodTypeAny>(schema: T, options: LLMOptions = {}) {
     const model = this.getModel(options);
     return model.withStructuredOutput(schema);
+  }
+
+  // Executes an LLM invocation under provider circuit breaker protection with graceful fallback
+  public static async invokeWithResilience<T>(
+    provider: "openai" | "groq",
+    operation: () => Promise<T>,
+    fallback: (err: Error) => Promise<T> | T
+  ): Promise<T> {
+    const breaker = getCircuitBreaker(provider, {
+      failureThreshold: 3,
+      cooldownMs: 30000,
+      retryAttempts: 2,
+      baseDelayMs: 200
+    });
+
+    return breaker.execute(operation, async (err) => {
+      logger.warn({
+        msg: "LLM provider degraded; executing graceful fallback",
+        provider,
+        error: err.message
+      });
+      return fallback(err);
+    });
   }
 }
 
