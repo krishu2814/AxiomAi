@@ -41,6 +41,17 @@ describe("Express Server & SSE Streaming", () => {
     expect(typeof body.services.database).toBe("boolean");
   });
 
+  // Verify GET / serves the web dashboard UI cleanly
+  it("should serve AxiomAi HTML UI at root path /", async () => {
+    const res = await fetch(`${baseUrl}/`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+
+    const html = await res.text();
+    expect(html).toContain("AxiomAi Research Workbench");
+    expect(html).toContain("/app.js");
+  });
+
   // Verify SSE headers configuration function sets correct streaming headers
   it("should configure correct streaming headers for SSE", () => {
     const headers: Record<string, string> = {};

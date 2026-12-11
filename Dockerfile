@@ -43,6 +43,7 @@ RUN npm ci --omit=dev \
   && npm cache clean --force
 
 COPY --from=builder --chown=axiom:nodejs /app/dist ./dist
+COPY --chown=axiom:nodejs public ./public
 RUN chown -R axiom:nodejs /app
 
 USER axiom

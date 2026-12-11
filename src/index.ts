@@ -1,5 +1,6 @@
 import express, { Request, Response, NextFunction } from "express";
 import cors from "cors";
+import path from "path";
 import { env } from "./config/env";
 import { logger } from "./utils/logger";
 import { initRedis, isRedisHealthy, closeRedis } from "./config/redis";
@@ -31,6 +32,9 @@ app.use("/api/research", researchRoutes);
 
 // Mount real-time SSE telemetry streaming routes under /api/research
 app.use("/api/research", streamRoutes);
+
+// Serve static web dashboard UI from public/
+app.use(express.static(path.join(process.cwd(), "public")));
 
 // Health check endpoint reporting overall system and dependent service availability
 app.get("/health", async (_req: Request, res: Response) => {

@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AxiomAi — Autonomous Fact-Audited Research Platform</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo-badge">Ax</div>
+        <div>
+          <h1 class="brand-title">AxiomAi Research Workbench</h1>
+          <p class="brand-sub">Stateful Multi-Agent Synthesis • Adversarial Fact-Auditing • HITL Checkpoints</p>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <span class="pill" title="Backend & dependent service status">
+          <span id="health-dot" class="dot"></span>
+          <span id="health-text">Checking API...</span>
+        </span>
+        <span id="session-status-pill" class="pill">Status: IDLE</span>
+        <button id="theme-toggle" type="button" class="btn">Toggle Theme</button>
+      </div>
+    </header>
+
+    <section class="card launcher">
+      <form id="research-form" class="query-form">
+        <input
+          id="query-input"
+          type="text"
+          class="input"
+          placeholder="Ask a complex research question (e.g., Compare PostgreSQL pgvector HNSW vs Pinecone for hybrid RAG)..."
+          required
+          minlength="3"
+        />
+        <button id="start-btn" type="submit" class="btn btn-primary">
+          Start Deep Research
+        </button>
+      </form>
+      <div id="pipeline-stepper" class="stepper"></div>
+    </section>
+
+    <div class="main-grid">
+      <aside class="stack">
+        <section class="card panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Research Sessions</h2>
+            <button id="refresh-sessions-btn" type="button" class="btn">Refresh</button>
+          </div>
+          <div id="session-list" class="session-list">
+            <div class="muted">Loading sessions...</div>
+          </div>
+        </section>
+
+        <section class="card panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Live SSE Telemetry</h2>
+            <span id="sse-indicator" class="pill">
+              <span id="sse-dot" class="dot"></span>
+              <span id="sse-label">Idle</span>
+            </span>
+          </div>
+          <div id="sse-log" class="sse-log mono">
+            <div class="muted">Start or select a research session to view live events.</div>
+          </div>
+        </section>
+
+        <section class="card panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Grounding Score</h2>
+            <span id="score-value" class="mono" style="font-weight: 700;">N/A</span>
+          </div>
+          <div class="progress-track">
+            <div id="score-bar" class="progress-fill" style="width: 0%;"></div>
+          </div>
+          <div class="panel-head muted">
+            <span>Gate Threshold: 75%</span>
+            <span id="claims-count-label">0 verified claims</span>
+          </div>
+        </section>
+      </aside>
+
+      <main class="stack">
+        <section class="card">
+          <div class="workspace-bar">
+            <div class="tabs">
+              <button type="button" class="tab-btn active" data-tab="report">Synthesized Report</button>
+              <button type="button" class="tab-btn" data-tab="audit">Fact-Audit Log</button>
+              <button type="button" class="tab-btn" data-tab="docs">Knowledge Base</button>
+            </div>
+
+            <div class="export-group">
+              <span class="muted">Export:</span>
+              <button type="button" class="btn export-btn" data-format="markdown" disabled>MD</button>
+              <button type="button" class="btn export-btn" data-format="html" disabled>HTML</button>
+              <button type="button" class="btn export-btn" data-format="bibtex" disabled>BibTeX</button>
+              <button type="button" class="btn export-btn" data-format="audit" disabled>Audit</button>
+            </div>
+          </div>
+
+          <div class="workspace-body">
+            <div id="tab-report" class="report-content">
+              <p class="muted">Submit a research query above or select an existing session on the left to inspect its cited synthesis report.</p>
+            </div>
+
+            <div id="tab-audit" class="hidden">
+              <p class="muted">Claim verdicts and verbatim source verification rationales will appear here once auditing runs.</p>
+            </div>
+
+            <div id="tab-docs" class="hidden">
+              <form id="upload-form" class="upload-box">
+                <div>
+                  <strong>Upload Knowledge Base Document (pgvector)</strong>
+                  <div class="muted">Supports PDF, Markdown, or plain text (up to 15 MB). Automatically chunked and embedded.</div>
+                </div>
+                <div class="query-form">
+                  <input id="doc-title-input" type="text" class="input" placeholder="Optional document title..." />
+                  <input id="doc-file-input" type="file" accept=".pdf,.md,.txt,application/pdf,text/markdown,text/plain" required />
+                  <button id="upload-btn" type="submit" class="btn btn-primary">Upload &amp; Index</button>
+                </div>
+              </form>
+              <div id="doc-list" style="margin-top: 14px;">
+                <div class="muted">Loading indexed documents...</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Human-in-the-Loop (HITL) Review Gate</h2>
+              <div id="hitl-subtitle" class="muted">Start a research session to pause at humanReviewNode for review, revision, or approval.</div>
+            </div>
+          </div>
+
+          <div class="chip-row">
+            <span class="muted">Quick directives:</span>
+            <button type="button" class="btn preset-chip">Expand on cost trade-offs</button>
+            <button type="button" class="btn preset-chip">Add latency and memory benchmarks</button>
+          </div>
+
+          <div class="query-form">
+            <input
+              id="feedback-input"
+              type="text"
+              class="input"
+              placeholder="Enter revision feedback before finalizing..."
+            />
+            <button id="revise-btn" type="button" class="btn" disabled>Revise Draft</button>
+            <button id="approve-btn" type="button" class="btn btn-primary" disabled>Approve &amp; Complete</button>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
