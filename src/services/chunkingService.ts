@@ -61,10 +61,11 @@ export class ChunkingService {
           });
         }
 
-        // Apply overlap from end of current chunk
-        const overlapSlice = currentChunk.slice(Math.max(0, currentChunk.length - chunkOverlap));
+        // Advance start offset using previous chunk length before prepending overlap
+        const previousLength = currentChunk.length;
+        const overlapSlice = currentChunk.slice(Math.max(0, previousLength - chunkOverlap));
         currentChunk = overlapSlice + segment;
-        chunkStartIndex += Math.max(0, currentChunk.length - chunkOverlap);
+        chunkStartIndex += Math.max(0, previousLength - overlapSlice.length);
       } else {
         currentChunk += segment;
       }

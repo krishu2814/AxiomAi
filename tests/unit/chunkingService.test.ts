@@ -34,9 +34,13 @@ describe("ChunkingService", () => {
     });
 
     expect(chunks.length).toBeGreaterThan(1);
+    let previousStart = -1;
     for (const chunk of chunks) {
       expect(chunk.content.length).toBeLessThanOrEqual(140);
       expect(chunk.tokenCount).toBeGreaterThan(0);
+      expect(chunk.charStart).toBeGreaterThan(previousStart);
+      expect(chunk.charEnd).toBeLessThanOrEqual(fullText.length + 20);
+      previousStart = chunk.charStart;
     }
   });
 

@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   SearchEvidenceSchema,
   AtomicClaimSchema,
-  AuditedClaimSchema
+  AuditedClaimSchema,
+  mergeEvidenceCollections
 } from "../../src/graph/state";
 
 // Tests for LangGraph state Zod validation contracts
@@ -77,6 +78,43 @@ describe("Graph State & Contracts", () => {
 
     const parsed = AuditedClaimSchema.safeParse(invalidAudited);
     expect(parsed.success).toBe(false);
+  });
+
+  // Verifies evidence merge reducer deduplicates identical URLs and applies rescored cards
+  it("should deduplicate collected evidence across parallel workers and aggregator updates", () => {
+    const raw = [
+      {
+        source: "web" as const,
+        title: "pgvector Docs",
+        urlOrId: "https://example.com/pgvector/?utm_source=test",
+        snippet: "Original snippet",
+        subQuestion: "Q1",
+        score: 0.7
+      }
+    ];
+    const rescored = [
+      {
+        source: "web" as const,
+        title: "pgvector Docs",
+        urlOrId: "https://example.com/pgvector/",
+        snippet: "Original snippet",
+        subQuestion: "Q1",
+        score: 0.95
+      },
+      {
+        source: "document" as const,
+        title: "Internal Spec",
+        urlOrId: "doc-1",
+        snippet: "Distinct internal evidence",
+        subQuestion: "Q2",
+        score: 0.9
+      }
+    ];
+
+    const merged = mergeEvidenceCollections(raw, rescored);
+    expect(merged).toHaveLength(2);
+    expect(merged[0].score).toBe(0.95);
+    expect(merged[1].urlOrId).toBe("doc-1");
   });
 });
 

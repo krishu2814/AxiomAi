@@ -32,6 +32,34 @@ export const AuditedClaimSchema = AtomicClaimSchema.extend({
 
 export type AuditedClaim = z.infer<typeof AuditedClaimSchema>;
 
+// Merges and deduplicates collected evidence across parallel workers and re-ranking passes
+export function mergeEvidenceCollections(
+  current: SearchEvidence[],
+  incoming: SearchEvidence[] = []
+): SearchEvidence[] {
+  if (!incoming || incoming.length === 0) {
+    return current;
+  }
+
+  const byKey = new Map<string, SearchEvidence>();
+  const makeKey = (item: SearchEvidence): string => {
+    const urlKey = (item.urlOrId || "").toLowerCase().split("?")[0].replace(/\/+$/, "");
+    const snippetKey = (item.snippet || "").slice(0, 80).toLowerCase().replace(/\s+/g, " ");
+    return urlKey || snippetKey || `${item.title}:${item.subQuestion}`;
+  };
+
+  for (const item of current) {
+    byKey.set(makeKey(item), item);
+  }
+
+  // Incoming items overwrite matching keys so rescored aggregator cards replace raw scores cleanly
+  for (const item of incoming) {
+    byKey.set(makeKey(item), item);
+  }
+
+  return Array.from(byKey.values());
+}
+
 // Root state annotation schema defining immutable state container for multi-agent graph
 export const ResearchAnnotation = Annotation.Root({
   // Session tracking identifiers
@@ -54,9 +82,9 @@ export const ResearchAnnotation = Annotation.Root({
     default: () => []
   }),
 
-  // Thread-safe append reducer accumulating evidence collected across parallel workers
+  // Thread-safe deduplicating reducer accumulating evidence across parallel workers and aggregator
   collectedEvidence: Annotation<SearchEvidence[]>({
-    reducer: (current, incoming) => current.concat(incoming ?? []),
+    reducer: (current, incoming) => mergeEvidenceCollections(current, incoming ?? []),
     default: () => []
   }),
 
