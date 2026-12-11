@@ -121,6 +121,36 @@ npm run prisma:push
 npm run dev
 ```
 
+### 5. Run Test Suite & Evaluation Benchmark
+```bash
+npm test
+npm run benchmark
+```
+
+---
+
+## 🌐 API Endpoints
+
+- `GET /health` — PostgreSQL, Redis, and server health probe
+- `POST /api/documents/upload` — Multipart PDF/Markdown ingestion, recursive chunking, and pgvector indexing
+- `GET /api/documents` — List indexed knowledge base documents
+- `POST /api/research` — Start multi-agent research workflow (`?async=true` for non-blocking execution)
+- `GET /api/research/sessions` — List historical research sessions
+- `GET /api/research/:sessionId` — Inspect session state, grounding score, audit logs, and live checkpoints
+- `POST /api/research/:sessionId/feedback` — Submit HITL approval (`approved: true`) or targeted revision feedback
+- `GET /api/research/:sessionId/stream` — Real-time Server-Sent Events (`phase_start`, `evidence_found`, `claim_audited`, `report_chunk`, `completed`)
+- `GET /api/research/:sessionId/export?format=markdown|html|bibtex|audit` — Export reports with hover citation cards, BibTeX bibliographies, and verification breakdowns
+
+---
+
+## ✅ Production Readiness Checklist (v1.0.0)
+
+- Multi-stage non-root `Dockerfile` with `HEALTHCHECK` and pruned production dependencies
+- Linked `docker-compose.yml` orchestration (`api`, `pgvector/pgvector:pg16`, `redis:7-alpine`)
+- Circuit breakers with exponential backoff & jitter for OpenAI, Groq, and Tavily APIs
+- Resilient offline/in-memory fallbacks for Redis, PostgreSQL session state, embeddings, and web search
+- Automated unit, HTTP/SSE integration, mocked-LLM graph E2E tests, and evaluation benchmark gate (`>90%` grounding, `0%` unflagged hallucinations)
+
 ---
 
 ## 📜 License

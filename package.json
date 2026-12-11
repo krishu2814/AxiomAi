@@ -9,6 +9,7 @@
     "dev": "tsx watch src/index.ts",
     "test": "vitest run",
     "test:watch": "vitest",
+    "benchmark": "tsx scripts/benchmark.ts",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push"
   },
