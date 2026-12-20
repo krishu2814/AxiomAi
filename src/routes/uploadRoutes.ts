@@ -9,6 +9,22 @@ import { logger } from "../utils/logger";
 // Create router instance for document management endpoints
 export const uploadRoutes = Router();
 
+// In-memory document registry used when PostgreSQL is offline during local demos or tests
+interface MemoryDocumentRecord {
+  id: string;
+  title: string;
+  source: string;
+  createdAt: string;
+  _count: { chunks: number };
+}
+
+const memoryDocuments: MemoryDocumentRecord[] = [];
+
+// Clears in-memory uploaded documents between isolated tests
+export function clearMemoryDocumentsForTests(): void {
+  memoryDocuments.length = 0;
+}
+
 // Configure Multer storage engine in memory with a 15MB file size ceiling
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -75,8 +91,15 @@ uploadRoutes.post("/upload", upload.single("file"), async (req: Request, res: Re
         `;
       }
     } catch (dbErr: any) {
-      // In offline/test environments without Postgres, fallback gracefully with memory ID
-      logger.warn({ msg: "Database insert skipped or failed, returning parsed chunks", error: dbErr.message });
+      // In offline/test environments without Postgres, record document metadata in memory
+      logger.warn({ msg: "Database insert skipped or failed, storing document metadata in memory", error: dbErr.message });
+      memoryDocuments.unshift({
+        id: savedDocumentId,
+        title: userTitle,
+        source: originalName,
+        createdAt: new Date().toISOString(),
+        _count: { chunks: chunks.length }
+      });
     }
 
     res.status(201).json({
@@ -108,8 +131,8 @@ uploadRoutes.get("/", async (_req: Request, res: Response) => {
     });
     res.json({ documents });
   } catch (err: any) {
-    logger.warn({ msg: "Could not fetch documents from database", error: err.message });
-    res.json({ documents: [] });
+    logger.warn({ msg: "Could not fetch documents from database, returning in-memory list", error: err.message });
+    res.json({ documents: memoryDocuments });
   }
 });
 

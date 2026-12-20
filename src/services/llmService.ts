@@ -16,9 +16,15 @@ export interface LLMOptions {
 
 // Unified service for instantiating and configuring LLM chat models and structured parsers
 export class LLMService {
+  // Resolves active chat provider matching getModel() routing logic
+  public static getActiveProvider(options: LLMOptions = {}): "openai" | "groq" {
+    const requested = options.provider ?? (env.GROQ_API_KEY ? "groq" : "openai");
+    return requested === "groq" && env.GROQ_API_KEY ? "groq" : "openai";
+  }
+
   // Returns a configured chat model according to provider preference and options
   public static getModel(options: LLMOptions = {}): BaseChatModel {
-    const provider = options.provider ?? (env.GROQ_API_KEY ? "groq" : "openai");
+    const provider = this.getActiveProvider(options);
     const temperature = options.temperature ?? 0.2;
 
     // Use Groq high-speed inference if selected and API key is present

@@ -1,7 +1,78 @@
 import * as cheerio from "cheerio";
 import crypto from "crypto";
+import net from "net";
 import { CacheService } from "./cacheService";
 import { logger } from "../utils/logger";
+
+// Checks whether an IPv4 or IPv6 literal belongs to loopback, private, or link-local ranges
+export function isPrivateOrReservedIp(ip: string): boolean {
+  const normalized = ip.toLowerCase().replace(/^\[|\]$/g, "");
+
+  // Handle IPv4-mapped IPv6 literals such as ::ffff:127.0.0.1
+  if (normalized.startsWith("::ffff:")) {
+    const mapped = normalized.slice(7);
+    if (net.isIPv4(mapped)) {
+      return isPrivateOrReservedIp(mapped);
+    }
+  }
+
+  if (net.isIPv4(normalized)) {
+    const parts = normalized.split(".").map(Number);
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+
+  if (net.isIPv6(normalized)) {
+    if (normalized === "::" || normalized === "::1") return true;
+    if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true;
+    if (normalized.startsWith("fe8") || normalized.startsWith("fe9") || normalized.startsWith("fea") || normalized.startsWith("feb")) {
+      return true;
+    }
+    return false;
+  }
+
+  return false;
+}
+
+// Validates that an external scrape URL uses HTTP(S), lacks credentials, and avoids internal hosts
+export function assertSafeExternalUrl(rawUrl: string): URL {
+  if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+    throw new Error(`Invalid URL scheme: "${rawUrl}". Must begin with http:// or https://`);
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid URL format: "${rawUrl}"`);
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error("Blocked URL containing embedded credentials");
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host === "metadata.google.internal"
+  ) {
+    throw new Error(`Blocked internal hostname for SSRF protection: "${host}"`);
+  }
+
+  if (net.isIP(host) !== 0 && isPrivateOrReservedIp(host)) {
+    throw new Error(`Blocked private or reserved IP for SSRF protection: "${host}"`);
+  }
+
+  return parsed;
+}
 
 // Clean structured content extracted from an external web page
 export interface ScrapedContent {
@@ -26,10 +97,8 @@ export class ScraperService {
     const timeoutMs = options.timeoutMs ?? 10000;
     const maxContentLength = options.maxContentLength ?? 50000;
 
-    // Validate URL scheme
-    if (!url.startsWith("http://") && !url.startsWith("https://")) {
-      throw new Error(`Invalid URL scheme: "${url}". Must begin with http:// or https://`);
-    }
+    // Validate URL scheme and block internal/loopback targets against SSRF
+    assertSafeExternalUrl(url);
 
     // Check Redis or in-memory cache to prevent redundant HTTP network fetches
     const cacheKey = `scrape:${crypto.createHash("sha256").update(url).digest("hex")}`;
@@ -42,21 +111,44 @@ export class ScraperService {
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      // Fetch target HTML with custom User-Agent and timeout abort signal
-      const response = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          "User-Agent": "Mozilla/5.0 (compatible; AxiomAi-ResearchBot/1.0; +https://github.com/krishu2814/AxiomAi)",
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-        }
-      });
+      // Follow up to 3 redirects manually while re-validating each target URL
+      let currentUrl = url;
+      let response: Response | null = null;
+      const maxRedirects = 3;
 
-      if (!response.ok) {
-        throw new Error(`HTTP error ${response.status}: ${response.statusText}`);
+      for (let hop = 0; hop <= maxRedirects; hop++) {
+        assertSafeExternalUrl(currentUrl);
+        response = await fetch(currentUrl, {
+          signal: controller.signal,
+          redirect: "manual",
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; AxiomAi-ResearchBot/1.0; +https://github.com/krishu2814/AxiomAi)",
+            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+          }
+        });
+
+        if (response.status >= 300 && response.status < 400) {
+          const location = response.headers.get("location");
+          if (!location) {
+            throw new Error(`Redirect HTTP ${response.status} missing Location header`);
+          }
+          if (hop === maxRedirects) {
+            throw new Error("Exceeded maximum redirect hops");
+          }
+          currentUrl = new URL(location, currentUrl).toString();
+          continue;
+        }
+        break;
+      }
+
+      if (!response || !response.ok) {
+        const status = response?.status ?? 0;
+        const statusText = response?.statusText ?? "No response";
+        throw new Error(`HTTP error ${status}: ${statusText}`);
       }
 
       const html = await response.text();
-      const parsed = this.extractHtml(html, url, maxContentLength);
+      const parsed = this.extractHtml(html, currentUrl, maxContentLength);
 
       // Cache extracted page content for 24 hours
       await CacheService.set(cacheKey, parsed, 86400);

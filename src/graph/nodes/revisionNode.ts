@@ -122,16 +122,22 @@ export async function revisionNode(state: ResearchStateType): Promise<ResearchSt
   let plan = detectMicroSearchNeed(state.query || "research topic", feedback);
 
   if (env.OPENAI_API_KEY && env.OPENAI_API_KEY !== "mock-key" && !env.OPENAI_API_KEY.startsWith("mock-")) {
-    try {
-      const plannerModel = LLMService.getStructuredModel(RevisionPlanSchema, { temperature: 0.1 });
-      const planPrompt = `Analyze this reviewer feedback for the research query "${state.query}":\nFeedback: "${feedback}"\n\nDetermine if targeted web micro-searches are needed to gather missing facts, metrics, or trade-offs.`;
-      const llmPlan = await plannerModel.invoke(planPrompt);
-      const parsedPlan = RevisionPlanSchema.safeParse(llmPlan);
-      if (parsedPlan.success) {
-        plan = parsedPlan.data;
+    const planPrompt = `Analyze this reviewer feedback for the research query "${state.query}":\nFeedback: "${feedback}"\n\nDetermine if targeted web micro-searches are needed to gather missing facts, metrics, or trade-offs.`;
+    const llmPlan = await LLMService.invokeWithResilience(
+      LLMService.getActiveProvider(),
+      async () => {
+        const plannerModel = LLMService.getStructuredModel(RevisionPlanSchema, { temperature: 0.1 });
+        return await plannerModel.invoke(planPrompt);
+      },
+      (err) => {
+        logger.warn({ msg: "LLM revision planner failed, falling back to heuristic detector", error: err.message });
+        return null;
       }
-    } catch (err: any) {
-      logger.warn({ msg: "LLM revision planner failed, falling back to heuristic detector", error: err.message });
+    );
+
+    const parsedPlan = RevisionPlanSchema.safeParse(llmPlan);
+    if (parsedPlan.success) {
+      plan = parsedPlan.data;
     }
   }
 
@@ -164,14 +170,12 @@ export async function revisionNode(state: ResearchStateType): Promise<ResearchSt
     .join("\n");
 
   if (env.OPENAI_API_KEY && env.OPENAI_API_KEY !== "mock-key" && !env.OPENAI_API_KEY.startsWith("mock-")) {
-    try {
-      const revisionModel = LLMService.getModel({ temperature: 0.25 });
-      const citationStart = (state.collectedEvidence?.length || 0) + 1;
-      const newEvidenceContext = newEvidence
-        .map((e, idx) => `[${citationStart + idx}] ${e.title} (${e.urlOrId})\nExcerpt: ${e.snippet}`)
-        .join("\n\n");
+    const citationStart = (state.collectedEvidence?.length || 0) + 1;
+    const newEvidenceContext = newEvidence
+      .map((e, idx) => `[${citationStart + idx}] ${e.title} (${e.urlOrId})\nExcerpt: ${e.snippet}`)
+      .join("\n\n");
 
-      const revisionPrompt = `You are a Principal Research Editor revising an existing audited report.
+    const revisionPrompt = `You are a Principal Research Editor revising an existing audited report.
 
 REVIEWER FEEDBACK:
 "${feedback}"
@@ -187,20 +191,27 @@ ${currentReport}
 
 Update or expand ONLY the sections addressed by the reviewer feedback while preserving all verified sections and existing citation numbers. Append any new references sequentially under ## References.`;
 
-      const response = await revisionModel.invoke(revisionPrompt);
-      const revisedText = typeof response.content === "string" ? response.content : JSON.stringify(response.content);
-
-      if (revisedText && revisedText.trim().length > 100) {
-        return {
-          finalReport: revisedText.trim(),
-          collectedEvidence: newEvidence,
-          humanFeedback: null,
-          humanApproved: false,
-          iterationCount: nextIteration
-        };
+    const revisedText = await LLMService.invokeWithResilience(
+      LLMService.getActiveProvider(),
+      async () => {
+        const revisionModel = LLMService.getModel({ temperature: 0.25 });
+        const response = await revisionModel.invoke(revisionPrompt);
+        return typeof response.content === "string" ? response.content : JSON.stringify(response.content);
+      },
+      (err) => {
+        logger.warn({ msg: "LLM draft revision failed, applying deterministic section merge", error: err.message });
+        return null;
       }
-    } catch (err: any) {
-      logger.warn({ msg: "LLM draft revision failed, applying deterministic section merge", error: err.message });
+    );
+
+    if (revisedText && revisedText.trim().length > 100) {
+      return {
+        finalReport: revisedText.trim(),
+        collectedEvidence: newEvidence,
+        humanFeedback: null,
+        humanApproved: false,
+        iterationCount: nextIteration
+      };
     }
   }
 

@@ -21,19 +21,17 @@ export async function auditNode(state: ResearchStateType): Promise<ResearchState
     return { auditedClaims: [] };
   }
 
-  // Use high-reasoning audit model with structured output if valid API key is present
+  // Use high-reasoning OpenAI audit model under circuit breaker protection if key is present
   if (env.OPENAI_API_KEY && env.OPENAI_API_KEY !== "mock-key" && !env.OPENAI_API_KEY.startsWith("mock-")) {
-    try {
-      const auditModel = LLMService.getAuditModel().withStructuredOutput(AuditBatchSchema);
-      const evidenceContext = evidence
-        .map((e, idx) => `[Source ${idx + 1}: ${e.urlOrId}]\nTitle: ${e.title}\nExcerpt: ${e.snippet}`)
-        .join("\n\n");
+    const evidenceContext = evidence
+      .map((e, idx) => `[Source ${idx + 1}: ${e.urlOrId}]\nTitle: ${e.title}\nExcerpt: ${e.snippet}`)
+      .join("\n\n");
 
-      const claimsList = claims
-        .map((c) => `- ID: ${c.id}\n  Statement: "${c.statement}"\n  Associated Sources: ${c.associatedSources.join(", ")}`)
-        .join("\n\n");
+    const claimsList = claims
+      .map((c) => `- ID: ${c.id}\n  Statement: "${c.statement}"\n  Associated Sources: ${c.associatedSources.join(", ")}`)
+      .join("\n\n");
 
-      const prompt = `You are a Strict Adversarial Fact-Checking Auditor. Verify every atomic claim against the source evidence excerpts.
+    const prompt = `You are a Strict Adversarial Fact-Checking Auditor. Verify every atomic claim against the source evidence excerpts.
 
 RULES:
 1. VERIFIED: Claim is directly supported by verbatim text in the evidence. Provide verbatimQuote and high confidenceScore (0.85 - 1.0).
@@ -46,14 +44,22 @@ ${evidenceContext || "No evidence available."}
 CLAIMS TO AUDIT:
 ${claimsList}`;
 
-      const result = await auditModel.invoke(prompt);
-      if (result && result.auditedClaims && result.auditedClaims.length > 0) {
-        return {
-          auditedClaims: result.auditedClaims
-        };
+    const result = await LLMService.invokeWithResilience(
+      "openai",
+      async () => {
+        const auditModel = LLMService.getAuditModel().withStructuredOutput(AuditBatchSchema);
+        return await auditModel.invoke(prompt);
+      },
+      (err) => {
+        logger.warn({ msg: "LLM adversarial audit failed, falling back to heuristic verification", error: err.message });
+        return null;
       }
-    } catch (err: any) {
-      logger.warn({ msg: "LLM adversarial audit failed, falling back to heuristic verification", error: err.message });
+    );
+
+    if (result && Array.isArray(result.auditedClaims) && result.auditedClaims.length > 0) {
+      return {
+        auditedClaims: result.auditedClaims
+      };
     }
   }
 

@@ -1,11 +1,16 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { Server } from "http";
 import { app } from "../../src/index";
+import { clearMemoryDocumentsForTests } from "../../src/routes/uploadRoutes";
 
 // Integration tests for document upload and ingestion endpoints
 describe("Upload Routes Integration", () => {
   let server: Server;
   let baseUrl: string;
+
+  beforeEach(() => {
+    clearMemoryDocumentsForTests();
+  });
 
   // Spin up ephemeral HTTP server on random port before tests
   beforeAll(async () => {
@@ -59,13 +64,24 @@ describe("Upload Routes Integration", () => {
     expect(body.chunks[0].hasEmbedding).toBe(true);
   });
 
-  // Verifies GET /api/documents returns array of documents
-  it("should list indexed documents from GET /api/documents", async () => {
+  // Verifies uploading and listing works cleanly even in offline fallback mode
+  it("should list uploaded documents from GET /api/documents in offline fallback mode", async () => {
+    const form = new FormData();
+    form.append("file", new Blob(["Hybrid RAG offline doc test content."], { type: "text/plain" }), "offline-note.txt");
+    form.append("title", "Offline Demo Doc");
+
+    const uploadRes = await fetch(`${baseUrl}/api/documents/upload`, {
+      method: "POST",
+      body: form
+    });
+    expect(uploadRes.status).toBe(201);
+
     const res = await fetch(`${baseUrl}/api/documents`);
     expect(res.status).toBe(200);
 
     const body = await res.json();
     expect(Array.isArray(body.documents)).toBe(true);
+    expect(body.documents.some((d: any) => d.title === "Offline Demo Doc")).toBe(true);
   });
 });
 

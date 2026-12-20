@@ -6,6 +6,7 @@ import { SearchEvidence } from "../../src/graph/state";
 import { LLMService } from "../../src/services/llmService";
 import { SearchService } from "../../src/services/searchService";
 import { VectorStoreService } from "../../src/services/vectorStoreService";
+import { getCircuitBreaker, resetAllCircuitBreakersForTests } from "../../src/utils/circuitBreaker";
 import { env } from "../../src/config/env";
 
 describe("Deterministic E2E Research Graph Execution (Mocked LLMs)", () => {
@@ -14,6 +15,7 @@ describe("Deterministic E2E Research Graph Execution (Mocked LLMs)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     resetCheckpointerForTests();
+    resetAllCircuitBreakersForTests();
     env.OPENAI_API_KEY = "sk-test-deterministic-llm";
   });
 
@@ -241,6 +243,11 @@ pgvector implements HNSW indexing inside PostgreSQL for sub-10ms ANN search [1] 
   });
 
   it("should degrade gracefully to deterministic pipeline when mocked LLMs throw errors", async () => {
+    // Use instant sleep on the provider breaker so retry/trip assertions run without real delays
+    const provider = LLMService.getActiveProvider();
+    getCircuitBreaker(provider, { failureThreshold: 3, cooldownMs: 5000, retryAttempts: 1, baseDelayMs: 1, sleepFn: async () => {} });
+    getCircuitBreaker("openai", { failureThreshold: 3, cooldownMs: 5000, retryAttempts: 1, baseDelayMs: 1, sleepFn: async () => {} });
+
     vi.spyOn(SearchService, "search").mockResolvedValue([
       {
         title: "Resilient Consensus Notes",
@@ -272,5 +279,7 @@ pgvector implements HNSW indexing inside PostgreSQL for sub-10ms ANN search [1] 
     expect(result.finalReport).toContain("# Raft Consensus");
     expect(result.auditedClaims.length).toBeGreaterThan(0);
     expect(typeof result.overallGroundingScore).toBe("number");
+    // Confirm graph nodes routed through circuit breaker protection
+    expect(getCircuitBreaker(provider).getMetrics().totalFailures).toBeGreaterThan(0);
   });
 });

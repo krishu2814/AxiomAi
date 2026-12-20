@@ -1,5 +1,7 @@
 # AxiomAi
 
+[![CI](https://github.com/krishu2814/AxiomAi/actions/workflows/ci.yml/badge.svg)](https://github.com/krishu2814/AxiomAi/actions/workflows/ci.yml)
+
 > **Autonomous, stateful multi-agent deep research and fact-audited synthesis platform built with TypeScript, LangGraph, PostgreSQL (`pgvector`), Redis, and Express.**
 
 AxiomAi moves beyond single-pass LLM answers. When given a complex technical or scientific inquiry, it decomposes the problem into sub-questions, retrieves evidence concurrently across external web sources and private indexed documents, drafts structured citation-backed reports, adversarially audits every factual claim against source excerpts, and enforces a quantitative grounding score before pausing for Human-in-the-Loop (HITL) approval or targeted revision.
@@ -214,7 +216,7 @@ npm run benchmark
 ```
 
 Latest verified test and benchmark results:
-- **Vitest Suite**: **134 / 134 tests passing** across **34 test files**.
+- **Vitest Suite**: **136 / 136 tests passing** across **34 test files**.
 - **TypeScript Build**: Clean strict compilation (`tsc --noEmit` & `npm run build`).
 - **Evaluation Benchmark Gate**: **PASS** (`95.0%` mean grounding score, `100.0%` citation precision, `0.0%` unflagged hallucinations, `18ms` mean offline pipeline latency).
 

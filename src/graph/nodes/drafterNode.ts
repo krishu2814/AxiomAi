@@ -23,15 +23,13 @@ export async function drafterNode(state: ResearchStateType): Promise<ResearchSta
     ? sourceIndexMap.map((s) => `[${s.refNum}] ${s.title} - ${s.urlOrId} (${s.source})`).join("\n")
     : "No external sources cited.";
 
-  // Call LLM synthesis agent if active API key is available
+  // Call LLM synthesis agent under circuit breaker protection if active API key is available
   if (env.OPENAI_API_KEY && env.OPENAI_API_KEY !== "mock-key" && !env.OPENAI_API_KEY.startsWith("mock-")) {
-    try {
-      const drafterModel = LLMService.getModel({ temperature: 0.3 });
-      const evidenceContext = sourceIndexMap
-        .map((s) => `[${s.refNum}] Source: ${s.title} (${s.urlOrId})\nExcerpt: ${s.snippet}`)
-        .join("\n\n");
+    const evidenceContext = sourceIndexMap
+      .map((s) => `[${s.refNum}] Source: ${s.title} (${s.urlOrId})\nExcerpt: ${s.snippet}`)
+      .join("\n\n");
 
-      const prompt = `You are a Principal Research Scientist. Compose an authoritative, academic-grade research synthesis on the topic: "${query}".
+    const prompt = `You are a Principal Research Scientist. Compose an authoritative, academic-grade research synthesis on the topic: "${query}".
 
 Ground every finding strictly on the provided evidence using in-text bracket citations like [1], [2].
 
@@ -56,16 +54,23 @@ ${bibliographySection}
 EVIDENCE CONTEXT:
 ${evidenceContext || "No evidence available; provide conceptual summary."}`;
 
-      const response = await drafterModel.invoke(prompt);
-      const textOutput = typeof response.content === "string" ? response.content : JSON.stringify(response.content);
-
-      if (textOutput && textOutput.trim().length > 100) {
-        return {
-          finalReport: textOutput.trim()
-        };
+    const textOutput = await LLMService.invokeWithResilience(
+      LLMService.getActiveProvider(),
+      async () => {
+        const drafterModel = LLMService.getModel({ temperature: 0.3 });
+        const response = await drafterModel.invoke(prompt);
+        return typeof response.content === "string" ? response.content : JSON.stringify(response.content);
+      },
+      (err) => {
+        logger.warn({ msg: "LLM synthesis drafting failed, using structured fallback", error: err.message });
+        return null;
       }
-    } catch (err: any) {
-      logger.warn({ msg: "LLM synthesis drafting failed, using structured fallback", error: err.message });
+    );
+
+    if (textOutput && textOutput.trim().length > 100) {
+      return {
+        finalReport: textOutput.trim()
+      };
     }
   }
 

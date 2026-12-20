@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { ScraperService } from "../../src/services/scraperService";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { ScraperService, assertSafeExternalUrl, isPrivateOrReservedIp } from "../../src/services/scraperService";
 import { CacheService } from "../../src/services/cacheService";
 
 // Tests for HTML scraper and content sanitizer service
 describe("ScraperService", () => {
   beforeEach(async () => {
+    vi.restoreAllMocks();
     await CacheService.clear();
   });
 
@@ -12,6 +13,36 @@ describe("ScraperService", () => {
   it("should throw error for invalid URL schemes", async () => {
     await expect(ScraperService.scrapeUrl("ftp://example.com")).rejects.toThrow("Invalid URL scheme");
     await expect(ScraperService.scrapeUrl("file:///local/path")).rejects.toThrow("Invalid URL scheme");
+  });
+
+  // Verifies SSRF blocking of localhost, private subnets, cloud metadata IPs, and credentials
+  it("should block internal hosts, private IPs, and embedded credentials for SSRF protection", async () => {
+    expect(isPrivateOrReservedIp("127.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("169.254.169.254")).toBe(true);
+    expect(isPrivateOrReservedIp("10.0.0.5")).toBe(true);
+    expect(isPrivateOrReservedIp("172.16.10.2")).toBe(true);
+    expect(isPrivateOrReservedIp("192.168.1.10")).toBe(true);
+    expect(isPrivateOrReservedIp("::1")).toBe(true);
+    expect(isPrivateOrReservedIp("::ffff:127.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("93.184.216.34")).toBe(false);
+
+    await expect(ScraperService.scrapeUrl("http://localhost:3000/health")).rejects.toThrow("SSRF");
+    await expect(ScraperService.scrapeUrl("http://127.0.0.1:5432")).rejects.toThrow("SSRF");
+    await expect(ScraperService.scrapeUrl("http://169.254.169.254/latest/meta-data/")).rejects.toThrow("SSRF");
+    expect(() => assertSafeExternalUrl("https://user:pass@example.com/secret")).toThrow("credentials");
+  });
+
+  // Verifies redirects to private metadata hosts are rejected before issuing a second request
+  it("should block redirects targeting internal metadata hosts", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      status: 302,
+      ok: false,
+      statusText: "Found",
+      headers: new Headers({ location: "http://169.254.169.254/latest/meta-data/" })
+    } as any);
+
+    await expect(ScraperService.scrapeUrl("https://example.com/redirect")).rejects.toThrow("SSRF");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   // Verifies parsing and stripping of boilerplate HTML elements
