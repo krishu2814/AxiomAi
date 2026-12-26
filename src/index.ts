@@ -4,7 +4,7 @@ import path from "path";
 import { env } from "./config/env";
 import { logger } from "./utils/logger";
 import { initRedis, isRedisHealthy, closeRedis } from "./config/redis";
-import { prisma, disconnectPrisma } from "./db/prisma";
+import { prisma, isDatabaseConfigured, disconnectPrisma } from "./db/prisma";
 import { uploadRoutes } from "./routes/uploadRoutes";
 import { researchRoutes } from "./routes/researchRoutes";
 import { streamRoutes } from "./routes/streamRoutes";
@@ -40,12 +40,14 @@ app.use(express.static(path.join(process.cwd(), "public")));
 app.get("/health", async (_req: Request, res: Response) => {
   let dbHealthy = false;
 
-  // Check database connectivity
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-    dbHealthy = true;
-  } catch {
-    dbHealthy = false;
+  // Check database connectivity only when DATABASE_URL is explicitly configured
+  if (isDatabaseConfigured()) {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      dbHealthy = true;
+    } catch {
+      dbHealthy = false;
+    }
   }
 
   const redisHealthy = isRedisHealthy();

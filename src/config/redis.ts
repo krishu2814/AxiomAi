@@ -47,8 +47,13 @@ redis.on("close", () => {
   isConnected = false;
 });
 
-// Attempts connection on startup without crashing the app if Redis is offline
+// Attempts connection on startup without crashing or retrying noisily if Redis is unconfigured/offline
 export async function initRedis(): Promise<void> {
+  if (env.NODE_ENV === "production" && !process.env.REDIS_URL?.trim()) {
+    logger.info({ msg: "REDIS_URL not configured; operating in in-memory cache fallback mode" });
+    return;
+  }
+
   try {
     await redis.connect();
   } catch (err: any) {

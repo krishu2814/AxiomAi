@@ -3,7 +3,7 @@ import multer from "multer";
 import { PdfService } from "../services/pdfService";
 import { ChunkingService } from "../services/chunkingService";
 import { EmbeddingService } from "../services/embeddingService";
-import { prisma } from "../db/prisma";
+import { prisma, isDatabaseConfigured } from "../db/prisma";
 import { logger } from "../utils/logger";
 
 // Create router instance for document management endpoints
@@ -67,32 +67,42 @@ uploadRoutes.post("/upload", upload.single("file"), async (req: Request, res: Re
     const chunkContents = chunks.map((c) => c.content);
     const embeddings = await EmbeddingService.embedDocuments(chunkContents);
 
-    // Save parent Document record to database if database connection is available
+    // Save parent Document record to database when configured, otherwise use in-memory store
     let savedDocumentId = `doc-${Date.now()}`;
-    try {
-      const doc = await prisma.document.create({
-        data: {
-          title: userTitle,
-          source: originalName
+    if (isDatabaseConfigured()) {
+      try {
+        const doc = await prisma.document.create({
+          data: {
+            title: userTitle,
+            source: originalName
+          }
+        });
+        savedDocumentId = doc.id;
+
+        // Save each chunk to DocumentChunk table
+        for (let i = 0; i < chunks.length; i++) {
+          const chunk = chunks[i];
+          const vector = embeddings[i];
+          const vectorStr = `[${vector.join(",")}]`;
+
+          // Insert chunk with vector embedding using raw SQL to support pgvector column type
+          await prisma.$executeRaw`
+            INSERT INTO "DocumentChunk" ("id", "documentId", "content", "embedding")
+            VALUES (gen_random_uuid(), ${savedDocumentId}, ${chunk.content}, ${vectorStr}::vector)
+          `;
         }
-      });
-      savedDocumentId = doc.id;
-
-      // Save each chunk to DocumentChunk table
-      for (let i = 0; i < chunks.length; i++) {
-        const chunk = chunks[i];
-        const vector = embeddings[i];
-        const vectorStr = `[${vector.join(",")}]`;
-
-        // Insert chunk with vector embedding using raw SQL to support pgvector column type
-        await prisma.$executeRaw`
-          INSERT INTO "DocumentChunk" ("id", "documentId", "content", "embedding")
-          VALUES (gen_random_uuid(), ${savedDocumentId}, ${chunk.content}, ${vectorStr}::vector)
-        `;
+      } catch (dbErr: any) {
+        // In offline/test environments without Postgres, record document metadata in memory
+        logger.warn({ msg: "Database insert skipped or failed, storing document metadata in memory", error: dbErr.message });
+        memoryDocuments.unshift({
+          id: savedDocumentId,
+          title: userTitle,
+          source: originalName,
+          createdAt: new Date().toISOString(),
+          _count: { chunks: chunks.length }
+        });
       }
-    } catch (dbErr: any) {
-      // In offline/test environments without Postgres, record document metadata in memory
-      logger.warn({ msg: "Database insert skipped or failed, storing document metadata in memory", error: dbErr.message });
+    } else {
       memoryDocuments.unshift({
         id: savedDocumentId,
         title: userTitle,
@@ -124,6 +134,11 @@ uploadRoutes.post("/upload", upload.single("file"), async (req: Request, res: Re
 
 // Retrieves list of indexed documents
 uploadRoutes.get("/", async (_req: Request, res: Response) => {
+  if (!isDatabaseConfigured()) {
+    res.json({ documents: memoryDocuments });
+    return;
+  }
+
   try {
     const documents = await prisma.document.findMany({
       orderBy: { createdAt: "desc" },

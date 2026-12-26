@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from "uuid";
-import { prisma } from "../db/prisma";
+import { prisma, isDatabaseConfigured } from "../db/prisma";
 import { AuditedClaim, ResearchStateType } from "../graph/state";
 import { HUMAN_REVIEW_NODE_NAME } from "../graph/nodes/humanReviewNode";
 import { logger } from "../utils/logger";
@@ -79,52 +79,57 @@ export class SessionService {
     const status = input.status || "RUNNING";
     const now = new Date();
 
-    try {
-      const created = await prisma.researchSession.create({
-        data: {
-          id,
-          threadId: input.threadId,
-          query: input.query,
-          status
-        }
-      });
+    if (isDatabaseConfigured()) {
+      try {
+        const created = await prisma.researchSession.create({
+          data: {
+            id,
+            threadId: input.threadId,
+            query: input.query,
+            status
+          }
+        });
 
-      const mapped = mapPrismaRecord(created);
-      memorySessions.set(mapped.id, mapped);
-      logger.info({ msg: "Created persistent research session in Postgres", sessionId: mapped.id, threadId: mapped.threadId });
-      return mapped;
-    } catch (err: any) {
-      logger.warn({ msg: "Postgres createSession unavailable, using in-memory store", error: err.message });
-      const fallback: ResearchSessionRecord = {
-        id,
-        threadId: input.threadId,
-        query: input.query,
-        status,
-        groundingScore: null,
-        finalReport: null,
-        auditLogs: null,
-        createdAt: now,
-        updatedAt: now
-      };
-      memorySessions.set(fallback.id, fallback);
-      return fallback;
+        const mapped = mapPrismaRecord(created);
+        memorySessions.set(mapped.id, mapped);
+        logger.info({ msg: "Created persistent research session in Postgres", sessionId: mapped.id, threadId: mapped.threadId });
+        return mapped;
+      } catch (err: any) {
+        logger.warn({ msg: "Postgres createSession unavailable, using in-memory store", error: err.message });
+      }
     }
+
+    const fallback: ResearchSessionRecord = {
+      id,
+      threadId: input.threadId,
+      query: input.query,
+      status,
+      groundingScore: null,
+      finalReport: null,
+      auditLogs: null,
+      createdAt: now,
+      updatedAt: now
+    };
+    memorySessions.set(fallback.id, fallback);
+    return fallback;
   }
 
   // Retrieves a session by primary UUID identifier
   public static async getSessionById(sessionId: string): Promise<ResearchSessionRecord | null> {
-    try {
-      const record = await prisma.researchSession.findUnique({
-        where: { id: sessionId }
-      });
+    if (isDatabaseConfigured()) {
+      try {
+        const record = await prisma.researchSession.findUnique({
+          where: { id: sessionId }
+        });
 
-      if (record) {
-        const mapped = mapPrismaRecord(record);
-        memorySessions.set(mapped.id, mapped);
-        return mapped;
+        if (record) {
+          const mapped = mapPrismaRecord(record);
+          memorySessions.set(mapped.id, mapped);
+          return mapped;
+        }
+      } catch (err: any) {
+        logger.warn({ msg: "Postgres getSessionById unavailable, reading in-memory store", sessionId, error: err.message });
       }
-    } catch (err: any) {
-      logger.warn({ msg: "Postgres getSessionById unavailable, reading in-memory store", sessionId, error: err.message });
     }
 
     return memorySessions.get(sessionId) || null;
@@ -132,18 +137,20 @@ export class SessionService {
 
   // Retrieves a session by its LangGraph checkpoint thread identifier
   public static async getSessionByThreadId(threadId: string): Promise<ResearchSessionRecord | null> {
-    try {
-      const record = await prisma.researchSession.findUnique({
-        where: { threadId }
-      });
+    if (isDatabaseConfigured()) {
+      try {
+        const record = await prisma.researchSession.findUnique({
+          where: { threadId }
+        });
 
-      if (record) {
-        const mapped = mapPrismaRecord(record);
-        memorySessions.set(mapped.id, mapped);
-        return mapped;
+        if (record) {
+          const mapped = mapPrismaRecord(record);
+          memorySessions.set(mapped.id, mapped);
+          return mapped;
+        }
+      } catch (err: any) {
+        logger.warn({ msg: "Postgres getSessionByThreadId unavailable, reading in-memory store", threadId, error: err.message });
       }
-    } catch (err: any) {
-      logger.warn({ msg: "Postgres getSessionByThreadId unavailable, reading in-memory store", threadId, error: err.message });
     }
 
     for (const session of memorySessions.values()) {
@@ -156,15 +163,17 @@ export class SessionService {
 
   // Lists historical research sessions ordered most recently updated first
   public static async listSessions(limit = 50): Promise<ResearchSessionRecord[]> {
-    try {
-      const records = await prisma.researchSession.findMany({
-        orderBy: { updatedAt: "desc" },
-        take: limit
-      });
+    if (isDatabaseConfigured()) {
+      try {
+        const records = await prisma.researchSession.findMany({
+          orderBy: { updatedAt: "desc" },
+          take: limit
+        });
 
-      return records.map(mapPrismaRecord);
-    } catch (err: any) {
-      logger.warn({ msg: "Postgres listSessions unavailable, returning in-memory sessions", error: err.message });
+        return records.map(mapPrismaRecord);
+      } catch (err: any) {
+        logger.warn({ msg: "Postgres listSessions unavailable, returning in-memory sessions", error: err.message });
+      }
     }
 
     return Array.from(memorySessions.values())
@@ -174,22 +183,24 @@ export class SessionService {
 
   // Updates an existing session record with partial status, report, score, or audit log changes
   public static async updateSession(sessionId: string, updates: UpdateSessionInput): Promise<ResearchSessionRecord | null> {
-    try {
-      const updated = await prisma.researchSession.update({
-        where: { id: sessionId },
-        data: {
-          ...(updates.status !== undefined ? { status: updates.status } : {}),
-          ...(updates.groundingScore !== undefined ? { groundingScore: updates.groundingScore } : {}),
-          ...(updates.finalReport !== undefined ? { finalReport: updates.finalReport } : {}),
-          ...(updates.auditLogs !== undefined ? { auditLogs: updates.auditLogs as any } : {})
-        }
-      });
+    if (isDatabaseConfigured()) {
+      try {
+        const updated = await prisma.researchSession.update({
+          where: { id: sessionId },
+          data: {
+            ...(updates.status !== undefined ? { status: updates.status } : {}),
+            ...(updates.groundingScore !== undefined ? { groundingScore: updates.groundingScore } : {}),
+            ...(updates.finalReport !== undefined ? { finalReport: updates.finalReport } : {}),
+            ...(updates.auditLogs !== undefined ? { auditLogs: updates.auditLogs as any } : {})
+          }
+        });
 
-      const mapped = mapPrismaRecord(updated);
-      memorySessions.set(mapped.id, mapped);
-      return mapped;
-    } catch (err: any) {
-      logger.warn({ msg: "Postgres updateSession unavailable, updating in-memory store", sessionId, error: err.message });
+        const mapped = mapPrismaRecord(updated);
+        memorySessions.set(mapped.id, mapped);
+        return mapped;
+      } catch (err: any) {
+        logger.warn({ msg: "Postgres updateSession unavailable, updating in-memory store", sessionId, error: err.message });
+      }
     }
 
     const existing = memorySessions.get(sessionId);
@@ -222,32 +233,34 @@ export class SessionService {
     const auditLogs = state.auditedClaims && state.auditedClaims.length > 0 ? state.auditedClaims : null;
     const query = state.query || "Deep research session";
 
-    try {
-      const upserted = await prisma.researchSession.upsert({
-        where: { threadId },
-        update: {
-          status,
-          groundingScore,
-          finalReport,
-          auditLogs: auditLogs as any
-        },
-        create: {
-          id: sessionId,
-          threadId,
-          query,
-          status,
-          groundingScore,
-          finalReport,
-          auditLogs: auditLogs as any
-        }
-      });
+    if (isDatabaseConfigured()) {
+      try {
+        const upserted = await prisma.researchSession.upsert({
+          where: { threadId },
+          update: {
+            status,
+            groundingScore,
+            finalReport,
+            auditLogs: auditLogs as any
+          },
+          create: {
+            id: sessionId,
+            threadId,
+            query,
+            status,
+            groundingScore,
+            finalReport,
+            auditLogs: auditLogs as any
+          }
+        });
 
-      const mapped = mapPrismaRecord(upserted);
-      memorySessions.set(mapped.id, mapped);
-      logger.info({ msg: "Synchronized LangGraph state to Postgres session", sessionId: mapped.id, status });
-      return mapped;
-    } catch (err: any) {
-      logger.warn({ msg: "Postgres syncGraphState unavailable, syncing to in-memory store", sessionId, error: err.message });
+        const mapped = mapPrismaRecord(upserted);
+        memorySessions.set(mapped.id, mapped);
+        logger.info({ msg: "Synchronized LangGraph state to Postgres session", sessionId: mapped.id, status });
+        return mapped;
+      } catch (err: any) {
+        logger.warn({ msg: "Postgres syncGraphState unavailable, syncing to in-memory store", sessionId, error: err.message });
+      }
     }
 
     const existing = memorySessions.get(sessionId) || (await this.getSessionByThreadId(threadId));
@@ -273,13 +286,15 @@ export class SessionService {
   public static async deleteSession(sessionId: string): Promise<boolean> {
     let deletedFromDb = false;
 
-    try {
-      await prisma.researchSession.delete({
-        where: { id: sessionId }
-      });
-      deletedFromDb = true;
-    } catch (err: any) {
-      logger.warn({ msg: "Postgres deleteSession skipped or failed", sessionId, error: err.message });
+    if (isDatabaseConfigured()) {
+      try {
+        await prisma.researchSession.delete({
+          where: { id: sessionId }
+        });
+        deletedFromDb = true;
+      } catch (err: any) {
+        logger.warn({ msg: "Postgres deleteSession skipped or failed", sessionId, error: err.message });
+      }
     }
 
     const deletedFromMemory = memorySessions.delete(sessionId);

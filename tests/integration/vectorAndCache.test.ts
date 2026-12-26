@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { VectorStoreService } from "../../src/services/vectorStoreService";
 import { CacheService } from "../../src/services/cacheService";
 import { EmbeddingService } from "../../src/services/embeddingService";
@@ -6,9 +6,20 @@ import { prisma } from "../../src/db/prisma";
 import * as redisConfig from "../../src/config/redis";
 
 describe("Vector Search (Prisma) & Cache (Redis Fallback) Integration", () => {
+  const originalDbUrl = process.env.DATABASE_URL;
+
   beforeEach(async () => {
     vi.restoreAllMocks();
     await CacheService.clear();
+    process.env.DATABASE_URL = "postgresql://test:test@localhost:5432/test";
+  });
+
+  afterEach(() => {
+    if (originalDbUrl === undefined) {
+      delete process.env.DATABASE_URL;
+    } else {
+      process.env.DATABASE_URL = originalDbUrl;
+    }
   });
 
   describe("VectorStoreService with Prisma", () => {

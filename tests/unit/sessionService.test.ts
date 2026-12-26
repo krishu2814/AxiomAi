@@ -1,13 +1,24 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { SessionService, deriveSessionStatus } from "../../src/services/sessionService";
 import { prisma } from "../../src/db/prisma";
 import { HUMAN_REVIEW_NODE_NAME } from "../../src/graph/nodes/humanReviewNode";
 import { AuditedClaim } from "../../src/graph/state";
 
 describe("Session Persistence Service", () => {
+  const originalDbUrl = process.env.DATABASE_URL;
+
   beforeEach(() => {
     vi.restoreAllMocks();
     SessionService.clearMemoryStoreForTests();
+    delete process.env.DATABASE_URL;
+  });
+
+  afterEach(() => {
+    if (originalDbUrl === undefined) {
+      delete process.env.DATABASE_URL;
+    } else {
+      process.env.DATABASE_URL = originalDbUrl;
+    }
   });
 
   describe("deriveSessionStatus", () => {
@@ -79,6 +90,8 @@ describe("Session Persistence Service", () => {
 
   describe("Prisma Persistence Synchronization", () => {
     it("should upsert accurate status, score, report, and audit logs via Prisma", async () => {
+      // Explicitly enable database path to exercise mocked Prisma upsert
+      process.env.DATABASE_URL = "postgresql://test:test@localhost:5432/test";
       const sampleAudits: AuditedClaim[] = [
         {
           id: "c-1",

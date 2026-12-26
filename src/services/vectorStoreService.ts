@@ -1,4 +1,4 @@
-import { prisma } from "../db/prisma";
+import { prisma, isDatabaseConfigured } from "../db/prisma";
 import { EmbeddingService } from "./embeddingService";
 import { logger } from "../utils/logger";
 
@@ -29,7 +29,7 @@ export class VectorStoreService {
     const minSimilarity = options.minSimilarity ?? 0.0;
 
     const trimmed = queryText.trim();
-    if (!trimmed) return [];
+    if (!trimmed || !isDatabaseConfigured()) return [];
 
     // Convert search query text to 1536-dimensional embedding vector
     const queryVector = await EmbeddingService.embedText(trimmed);

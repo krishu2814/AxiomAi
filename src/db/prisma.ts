@@ -17,8 +17,17 @@ export const prisma =
     ]
   });
 
-// Route Prisma error events to structured logger
+// Returns true only when DATABASE_URL is explicitly configured in the runtime environment
+export function isDatabaseConfigured(): boolean {
+  return Boolean(process.env.DATABASE_URL && process.env.DATABASE_URL.trim() !== "");
+}
+
+// Route Prisma error events to structured logger without spamming when DATABASE_URL is unset
 prisma.$on("error" as never, (e: any) => {
+  if (!isDatabaseConfigured()) {
+    logger.debug({ msg: "Prisma skipped (DATABASE_URL not configured)", error: e });
+    return;
+  }
   logger.error({ msg: "Prisma database client error", error: e });
 });
 
